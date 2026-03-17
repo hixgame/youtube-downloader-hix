@@ -24,6 +24,8 @@ def build_ydl_opts(fmt: str, quality: str, output_path: str) -> dict:
         "no_warnings": True,
     }
 
+    res_map = {"1080p": 1080, "720p": 720, "480p": 480, "360p": 360}
+
     if fmt == "mp3":
         opts["format"] = "bestaudio/best"
         opts["postprocessors"] = [{
@@ -31,24 +33,32 @@ def build_ydl_opts(fmt: str, quality: str, output_path: str) -> dict:
             "preferredcodec": "mp3",
             "preferredquality": "192",
         }]
+
     elif fmt == "webm":
-        res_map = {"1080p": 1080, "720p": 720, "480p": 480, "360p": 360}
         if quality in res_map:
             h = res_map[quality]
-            opts["format"] = f"bestvideo[ext=webm][height<={h}]+bestaudio[ext=webm]/best[ext=webm]/best"
+            opts["format"] = (
+                f"bestvideo[ext=webm][height<={h}]+bestaudio[ext=webm]"
+                f"/bestvideo[height<={h}]+bestaudio"
+                f"/best[height<={h}]/best"
+            )
         elif quality == "worst":
             opts["format"] = "worstvideo+worstaudio/worst"
         else:
-            opts["format"] = "bestvideo[ext=webm]+bestaudio[ext=webm]/best[ext=webm]/best"
+            opts["format"] = "bestvideo[ext=webm]+bestaudio[ext=webm]/bestvideo+bestaudio/best"
+
     else:  # mp4
-        res_map = {"1080p": 1080, "720p": 720, "480p": 480, "360p": 360}
         if quality in res_map:
             h = res_map[quality]
-            opts["format"] = f"bestvideo[ext=mp4][height<={h}]+bestaudio[ext=m4a]/best[ext=mp4]/best"
+            opts["format"] = (
+                f"bestvideo[ext=mp4][height<={h}]+bestaudio[ext=m4a]"
+                f"/bestvideo[height<={h}]+bestaudio"
+                f"/best[height<={h}]/best"
+            )
         elif quality == "worst":
-            opts["format"] = "worstvideo[ext=mp4]+worstaudio/worst[ext=mp4]/worst"
+            opts["format"] = "worstvideo[ext=mp4]+worstaudio/worstvideo+worstaudio/worst"
         else:
-            opts["format"] = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
+            opts["format"] = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best"
         opts["merge_output_format"] = "mp4"
 
     return opts
@@ -94,13 +104,13 @@ def download():
         actual_ext = files[0].rsplit(".", 1)[-1]
         filename = f"{title}.{actual_ext}"
 
-        # Geçici dosyayı /tmp'ye kopyala (Railway'de kalıcı disk yok)
         final_path = os.path.join(tempfile.gettempdir(), filename)
         shutil.copy2(tmp_file, final_path)
 
     mime_map = {
         "mp4": "video/mp4", "webm": "video/webm",
-        "mp3": "audio/mpeg", "m4a": "audio/mp4"
+        "mp3": "audio/mpeg", "m4a": "audio/mp4",
+        "mkv": "video/x-matroska",
     }
     mime = mime_map.get(actual_ext, "application/octet-stream")
 
