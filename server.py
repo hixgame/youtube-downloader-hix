@@ -1,5 +1,5 @@
 """
-YouTube İndirici - Railway Sunucusu
+YouTube İndirici - Railway Sunucusu v3
 """
 
 import os
@@ -14,54 +14,36 @@ app = Flask(__name__)
 CORS(app)
 
 def sanitize_filename(name: str) -> str:
-    return re.sub(r'[\\/*?:"<>|]', "_", name)
+    name = re.sub(r'[\\/*?:"<>|]', "_", name)
+    return name[:200]  # çok uzun isimlerden kaçın
 
 
-def build_ydl_opts(fmt: str, quality: str, output_path: str) -> dict:
-    opts = {
-        "outtmpl": output_path,
+def get_ydl_base_opts() -> dict:
+    """YouTube bot korumasını aşmak için temel ayarlar"""
+    return {
         "quiet": True,
         "no_warnings": True,
+        "nocheckcertificate": True,
+        "extractor_retries": 3,
+        "http_headers": {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        },
     }
 
+
+def build_format_string(fmt: str, quality: str) -> str:
     res_map = {"1080p": 1080, "720p": 720, "480p": 480, "360p": 360}
 
     if fmt == "mp3":
-        opts["format"] = "bestaudio/best"
-        opts["postprocessors"] = [{
-            "key": "FFmpegExtractAudio",
-            "preferredcodec": "mp3",
-            "preferredquality": "192",
-        }]
+        return "bestaudio/best"
 
-    elif fmt == "webm":
-        if quality in res_map:
-            h = res_map[quality]
-            opts["format"] = (
-                f"bestvideo[ext=webm][height<={h}]+bestaudio[ext=webm]"
-                f"/bestvideo[height<={h}]+bestaudio"
-                f"/best[height<={h}]/best"
-            )
-        elif quality == "worst":
-            opts["format"] = "worstvideo+worstaudio/worst"
-        else:
-            opts["format"] = "bestvideo[ext=webm]+bestaudio[ext=webm]/bestvideo+bestaudio/best"
-
-    else:  # mp4
-        if quality in res_map:
-            h = res_map[quality]
-            opts["format"] = (
-                f"bestvideo[ext=mp4][height<={h}]+bestaudio[ext=m4a]"
-                f"/bestvideo[height<={h}]+bestaudio"
-                f"/best[height<={h}]/best"
-            )
-        elif quality == "worst":
-            opts["format"] = "worstvideo[ext=mp4]+worstaudio/worstvideo+worstaudio/worst"
-        else:
-            opts["format"] = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best"
-        opts["merge_output_format"] = "mp4"
-
-    return opts
+    if quality in res_map:
+        h = res_map[quality]
+        return f"bestvideo[height<={h}]+bestaudio/best[height<={h}]/best"
+    elif quality == "worst":
+        return "worstvideo+worstaudio/worst"
+    else:
+        return "bestvideo+bestaudio/best"
 
 
 @app.route("/", methods=["GET"])
@@ -79,22 +61,28 @@ def download():
     if not url:
         return jsonify({"error": "URL boş olamaz."}), 400
 
-    try:
-        with yt_dlp.YoutubeDL({"quiet": True, "skip_download": True}) as probe:
-            info = probe.extract_info(url, download=False)
-            title = sanitize_filename(info.get("title", "video"))
-    except Exception as e:
-        return jsonify({"error": f"Video bilgisi alınamadı: {e}"}), 400
-
     with tempfile.TemporaryDirectory() as tmp:
-        tmp_template = os.path.join(tmp, f"{title}.%(ext)s")
-        opts = build_ydl_opts(fmt, quality, tmp_template)
+        tmp_template = os.path.join(tmp, "%(title)s.%(ext)s")
+
+        opts = get_ydl_base_opts()
+        opts["outtmpl"] = tmp_template
+        opts["format"] = build_format_string(fmt, quality)
+
+        # MP3 için ffmpeg dönüşümü
+        if fmt == "mp3":
+            opts["postprocessors"] = [{
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": "mp3",
+                "preferredquality": "192",
+            }]
+        else:
+            opts["merge_output_format"] = "mp4"
 
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 ydl.download([url])
         except Exception as e:
-            return jsonify({"error": f"İndirme hatası: {e}"}), 500
+            return jsonify({"error": f"İndirme hatası: {str(e)}"}), 500
 
         files = os.listdir(tmp)
         if not files:
@@ -102,14 +90,16 @@ def download():
 
         tmp_file = os.path.join(tmp, files[0])
         actual_ext = files[0].rsplit(".", 1)[-1]
-        filename = f"{title}.{actual_ext}"
+        filename = sanitize_filename(files[0])
 
         final_path = os.path.join(tempfile.gettempdir(), filename)
         shutil.copy2(tmp_file, final_path)
 
     mime_map = {
-        "mp4": "video/mp4", "webm": "video/webm",
-        "mp3": "audio/mpeg", "m4a": "audio/mp4",
+        "mp4": "video/mp4",
+        "webm": "video/webm",
+        "mp3": "audio/mpeg",
+        "m4a": "audio/mp4",
         "mkv": "video/x-matroska",
     }
     mime = mime_map.get(actual_ext, "application/octet-stream")
